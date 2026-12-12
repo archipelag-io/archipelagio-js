@@ -1,10 +1,12 @@
 name: Publish
 
-# Pushing a tag like v0.2.0 publishes @archipelag/sdk and @archipelag/react
+# Pushing a tag like v0.3.0 publishes @archipelag/sdk and @archipelag/react
 # at that version to npm, with provenance.
 #
-# One-time setup: an npm automation token with publish rights on the
-# @archipelag scope, stored as the NPM_TOKEN repository secret.
+# Uses npm trusted publishing (OIDC), so no token is stored here. Each package
+# has a trusted publisher on npmjs.com (package settings > Trusted Publisher):
+#   GitHub Actions, archipelag-io/archipelagio-js, workflow publish.yml,
+#   environment npm, "Allow npm publish" on.
 
 on:
   push:
@@ -58,5 +60,4 @@ jobs:
       - name: Publish
         run: pnpm -r publish --access public --no-git-checks
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_CONFIG_PROVENANCE: true

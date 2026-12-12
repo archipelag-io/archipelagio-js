@@ -2,22 +2,41 @@
  * Archipelag.io SDK Types
  */
 
-export type JobStatus =
-  | 'pending'
+/**
+ * A Job's state, as the Coordinator reports it.
+ * `succeeded`, `failed`, `cancelled` and `expired` are terminal.
+ */
+export type JobState =
+  | 'submitted'
   | 'queued'
-  | 'running'
-  | 'completed'
+  | 'assigned'
+  | 'started'
+  | 'streaming'
+  | 'retrying'
+  | 'succeeded'
   | 'failed'
   | 'cancelled'
-  | 'timeout';
+  | 'expired';
+
+/**
+ * The states a Job ends in
+ */
+export type TerminalJobState = 'succeeded' | 'failed' | 'cancelled' | 'expired';
 
 export type RuntimeType = 'container' | 'wasm';
 
+/**
+ * Kind of event `streamJob` yields. The Coordinator's SSE events map as:
+ * `state` → `status`, `chunk` → `token`, `progress` → `progress`,
+ * `image` → `image`, `result` → `result`, `complete` → `done`,
+ * `timeout` → `error`.
+ */
 export type StreamEventType =
   | 'token'
   | 'status'
   | 'progress'
   | 'image'
+  | 'result'
   | 'error'
   | 'done';
 
@@ -32,35 +51,70 @@ export interface Usage {
 }
 
 /**
- * Job information
+ * What a Job produced so far
  */
-export interface Job {
-  id: string;
-  workloadId: number;
-  workloadSlug?: string;
-  status: JobStatus;
-  input: Record<string, unknown>;
-  output?: string;
-  error?: string;
-  createdAt: string;
-  startedAt?: string;
-  completedAt?: string;
-  durationMs?: number;
-  usage?: Usage;
+export interface JobOutput {
+  /** Streamed text (LLM Cargos); may be empty */
+  text?: string;
+  /**
+   * The Cargo's result object. For an image Cargo:
+   * `{ type: 'result', image: '<base64>', format: 'png', width, height, seed }`
+   */
+  result?: Record<string, unknown>;
+  /** Further objects the Cargo reported */
+  events?: unknown[];
 }
 
 /**
- * Streaming event
+ * A Job, as `createJob`, `getJob`, `listJobs` and `waitForJob` return it
+ */
+export interface Job {
+  id: string;
+  state: JobState;
+  /** Slug of the Cargo that runs the Job */
+  workload: string;
+  input: Record<string, unknown>;
+  /** `null` until the Job produced something. `listJobs` leaves `result` and `events` out. */
+  output: JobOutput | null;
+  error: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+}
+
+/**
+ * Answer to `cancelJob`
+ */
+export interface CancelJobResult {
+  id: string;
+  state: JobState;
+  message: string;
+}
+
+/**
+ * Event from `streamJob`
  */
 export interface StreamEvent {
   type: StreamEventType;
+  /** `token`: the text chunk */
   content?: string;
+  /** `status` and `done`: the Job's state */
+  state?: JobState;
+  /** `progress`: current step and step count */
   step?: number;
   total?: number;
+  /** `image`: base64 image data and its details */
   imageData?: string;
   imageFormat?: string;
+  width?: number;
+  height?: number;
+  seed?: number;
+  /** `result`: a container Cargo's result object */
+  result?: Record<string, unknown>;
+  /** `done`: the Job's output, when the Job had already finished as the stream opened */
+  output?: JobOutput | null;
+  /** `error`: what went wrong (for a stream timeout, the Job may still be running) */
   error?: string;
-  usage?: Usage;
 }
 
 /**
@@ -84,7 +138,6 @@ export interface ImageResult {
   height: number;
   seed?: number;
   jobId: string;
-  usage: Usage;
 }
 
 /**
@@ -144,7 +197,8 @@ export interface ChatOptions {
 }
 
 /**
- * Image generation options
+ * Image generation options. Defaults: 512×512, 20 steps, guidance scale 7.5,
+ * Cargo `diffusers-stable-diffusion`.
  */
 export interface ImageOptions {
   negativePrompt?: string;

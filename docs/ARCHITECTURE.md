@@ -41,12 +41,13 @@ await client.chat(prompt, options);
 await client.chatStream(prompt, callbacks);
 await client.generateImage(prompt, options);
 
-// Job management
-await client.createJob(workload, input);
+// Job management (Job: { id, state, workload, input, output, error, createdAt, startedAt, completedAt })
+await client.createJob(workload, input);   // workload is the Cargo slug
 await client.getJob(jobId);
-await client.waitForJob(jobId);
-await client.streamJob(jobId);
-await client.cancelJob(jobId);
+await client.listJobs(limit);
+await client.waitForJob(jobId);            // throws JobFailedError unless the Job succeeded
+client.streamJob(jobId);                   // async generator of StreamEvent
+await client.cancelJob(jobId);             // { id, state, message }
 
 // Batch operations
 await client.batch(jobs);
@@ -103,23 +104,29 @@ const {
   progress,   // 0-100
   image,      // GeneratedImage | null
 } = useImage({
-  width: 1024,
-  height: 1024,
-  steps: 30,
+  width: 512,     // defaults: 512x512, 20 steps, guidance 7.5,
+  height: 512,    // Cargo diffusers-stable-diffusion
+  steps: 20,
 });
 ```
 
 ## Streaming
 
-The SDK uses Server-Sent Events for streaming:
+The SDK uses Server-Sent Events for streaming. `streamJob` maps the
+Coordinator's named events onto `StreamEvent`: `state` → `status`,
+`chunk` → `token`, `progress` → `progress`, `image` → `image`,
+`result` → `result`, `complete` → `done`, `timeout` → `error`.
 
 ```typescript
 for await (const event of client.streamJob(jobId)) {
   switch (event.type) {
+    case 'status': console.log(event.state); break;
     case 'token': console.log(event.content); break;
     case 'progress': console.log(`${event.step}/${event.total}`); break;
-    case 'image': console.log(event.imageData); break;
-    case 'done': console.log(event.usage); break;
+    case 'image': console.log(event.imageFormat, event.width, event.height); break;
+    case 'result': console.log(event.result); break;
+    case 'done': console.log(event.state, event.output); break;
+    case 'error': console.log(event.error); break; // stream timed out
   }
 }
 ```

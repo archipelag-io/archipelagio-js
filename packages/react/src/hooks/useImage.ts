@@ -3,7 +3,7 @@
  */
 
 import { useCallback, useState } from 'react';
-import type { ImageOptions, Usage } from '@archipelag/sdk';
+import type { ImageOptions } from '@archipelag/sdk';
 import { useArchipelag } from '../context';
 
 export interface GeneratedImage {
@@ -28,7 +28,7 @@ export interface UseImageOptions extends ImageOptions {
   /**
    * Called when generation completes
    */
-  onFinish?: (image: GeneratedImage, usage: Usage) => void;
+  onFinish?: (image: GeneratedImage) => void;
   /**
    * Called on error
    */
@@ -67,7 +67,9 @@ export interface UseImageReturn {
 }
 
 /**
- * Hook for image generation
+ * Hook for image generation. Uses the `diffusers-stable-diffusion` Cargo
+ * with 512×512, 20 steps and guidance scale 7.5 unless the options say
+ * otherwise (see `ImageOptions`).
  *
  * @example
  * ```tsx
@@ -131,7 +133,7 @@ export function useImage(options: UseImageOptions = {}): UseImageReturn {
         setImage(generatedImage);
         setImages((prev) => [...prev, generatedImage]);
         setProgress(100);
-        options.onFinish?.(generatedImage, result.usage);
+        options.onFinish?.(generatedImage);
 
         return generatedImage;
       } catch (err) {

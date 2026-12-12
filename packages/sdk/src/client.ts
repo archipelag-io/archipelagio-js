@@ -128,6 +128,76 @@ function toJob(raw: RawJob): Job {
   };
 }
 
+interface RawWorkload {
+  slug: string;
+  name: string;
+  description?: string | null;
+  runtime_type: string;
+  requirements?: { vram_mb?: number | null; cpu_cores?: number | null; ram_mb?: number | null };
+  pricing?: { per_job?: string | number; per_token?: string | number; per_second?: string | number };
+}
+
+interface RawApiKey {
+  id: number;
+  name?: string | null;
+  key_prefix: string;
+  scopes?: string[];
+  created_at?: string | null;
+  last_used_at?: string | null;
+}
+
+interface RawAccount {
+  id: number;
+  email: string;
+  name?: string | null;
+  credits: string | number;
+  role?: string | null;
+}
+
+/** The API sends prices and credits as decimal strings */
+const toNumber = (value: string | number | null | undefined): number =>
+  value === null || value === undefined || value === '' ? 0 : Number(value);
+
+function toWorkload(raw: RawWorkload): Workload {
+  return {
+    slug: raw.slug,
+    name: raw.name,
+    description: raw.description ?? null,
+    runtimeType: raw.runtime_type,
+    requirements: {
+      vramMb: raw.requirements?.vram_mb ?? null,
+      cpuCores: raw.requirements?.cpu_cores ?? null,
+      ramMb: raw.requirements?.ram_mb ?? null,
+    },
+    pricing: {
+      perJob: toNumber(raw.pricing?.per_job),
+      perToken: toNumber(raw.pricing?.per_token),
+      perSecond: toNumber(raw.pricing?.per_second),
+    },
+  };
+}
+
+function toApiKey(raw: RawApiKey): ApiKey {
+  return {
+    id: raw.id,
+    name: raw.name ?? null,
+    keyPrefix: raw.key_prefix,
+    scopes: raw.scopes ?? [],
+    createdAt: raw.created_at ?? null,
+    lastUsedAt: raw.last_used_at ?? null,
+  };
+}
+
+function toAccount(raw: RawAccount): Account {
+  return {
+    id: raw.id,
+    email: raw.email,
+    name: raw.name ?? null,
+    credits: toNumber(raw.credits),
+    role: raw.role ?? null,
+  };
+}
+
 /** The image in a succeeded image Job's `output.result`, if it is there yet */
 function jobImage(job: Job): ImageResult | null {
   const result = job.output?.result;
@@ -359,7 +429,7 @@ export class Archipelag {
    * Get current account information
    */
   async getAccount(): Promise<Account> {
-    return this.request<Account>('GET', '/api/v1/account');
+    return toAccount(await this.request<RawAccount>('GET', '/api/v1/account'));
   }
 
   // ===========================================================================
@@ -485,14 +555,17 @@ export class Archipelag {
    * List available workloads
    */
   async listWorkloads(): Promise<Workload[]> {
-    return this.request<Workload[]>('GET', '/api/v1/workloads');
+    const body = await this.request<{ workloads: RawWorkload[] }>('GET', '/api/v1/workloads');
+    return (body.workloads ?? []).map(toWorkload);
   }
 
   /**
-   * Get workload by slug
+   * Get a Cargo by slug
    */
   async getWorkload(slug: string): Promise<Workload> {
-    return this.request<Workload>('GET', `/api/v1/workloads/${slug}`);
+    return toWorkload(
+      await this.request<RawWorkload>('GET', `/api/v1/workloads/${encodeURIComponent(slug)}`)
+    );
   }
 
   // ===========================================================================
@@ -503,25 +576,26 @@ export class Archipelag {
    * List API keys
    */
   async listApiKeys(): Promise<ApiKey[]> {
-    return this.request<ApiKey[]>('GET', '/api/v1/api-keys');
+    const body = await this.request<{ api_keys: RawApiKey[] }>('GET', '/api/v1/api-keys');
+    return (body.api_keys ?? []).map(toApiKey);
   }
 
   /**
    * Create a new API key
    */
   async createApiKey(name: string): Promise<{ apiKey: ApiKey; key: string }> {
-    const response = await this.request<{ data: ApiKey; key: string }>(
+    const response = await this.request<{ api_key: RawApiKey & { key: string } }>(
       'POST',
       '/api/v1/api-keys',
       { name }
     );
-    return { apiKey: response.data, key: response.key };
+    return { apiKey: toApiKey(response.api_key), key: response.api_key.key };
   }
 
   /**
    * Delete an API key
    */
-  async deleteApiKey(keyId: string): Promise<void> {
+  async deleteApiKey(keyId: number | string): Promise<void> {
     await this.request<void>('DELETE', `/api/v1/api-keys/${keyId}`);
   }
 

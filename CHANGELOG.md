@@ -36,6 +36,15 @@ so it is replaced rather than kept alongside.
   and `output`. A stream timeout arrives as an `error` event, and the
   generator ends after `done` or `error`.
 - `useImage` (`@archipelag/react`): `onFinish` is called with the image only.
+- `Account`, `Workload` and `ApiKey` match their endpoints:
+  - `Account` is `{ id, email, name, credits, role }`. `id` is a number, `credits` is read from the API's decimal string, and `createdAt` is gone.
+  - `Workload` is `{ slug, name, description, runtimeType, requirements, pricing }`:
+    - `requirements` is `{ vramMb, cpuCores, ramMb }` and `pricing` is `{ perJob, perToken, perSecond }`, in credits.
+    - They replace `requiredVramMb`, `requiredRamMb` and `pricePerJob`.
+    - `id` and `isEnabled` are gone.
+  - `ApiKey` is `{ id, name, keyPrefix, scopes, createdAt, lastUsedAt }`. `prefix` is now `keyPrefix`, `id` is a number, and `expiresAt` is gone.
+- `listWorkloads` and `listApiKeys` read the API's `{ workloads: [...] }` and `{ api_keys: [...] }`. `createApiKey` reads `{ api_key: { ..., key } }`. `deleteApiKey` takes a number or a string.
+- `RuntimeType` lists the runtimes the catalog uses (`llmcpp`, `diffusers`, `container`, `wasm`), and allows others.
 
 ### Removed
 

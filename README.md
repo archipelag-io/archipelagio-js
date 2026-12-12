@@ -42,9 +42,35 @@ await client.chatStream('Tell me a story', {
   onDone: (usage) => console.log(`\n[${usage.totalTokens} tokens]`),
 });
 
-// Image generation
-const image = await client.generateImage('a sunset over mountains');
+// Image generation (Stable Diffusion 1.5; 512x512, 20 steps by default)
+const image = await client.generateImage('a sunset over mountains', { seed: 42 });
 console.log(`Generated ${image.width}x${image.height} image`);
+const src = `data:image/${image.imageFormat};base64,${image.imageData}`;
+```
+
+### Jobs
+
+Every request to a Cargo runs as a Job. `waitForJob` polls until the Job
+reaches a terminal state (`succeeded`, `failed`, `cancelled` or `expired`) and
+throws `JobFailedError` unless it succeeded.
+
+```typescript
+const job = await client.createJob('diffusers-stable-diffusion', { prompt: 'a lighthouse' });
+console.log(job.state); // "submitted"
+
+const done = await client.waitForJob(job.id);
+console.log(done.output?.result); // the Cargo's result object
+console.log(done.output?.text);   // streamed text, for LLM Cargos
+
+// Or follow it live
+for await (const event of client.streamJob(job.id)) {
+  if (event.type === 'progress') console.log(`step ${event.step}/${event.total}`);
+  if (event.type === 'image') console.log(`${event.width}x${event.height} ${event.imageFormat}`);
+  if (event.type === 'done') console.log(event.state);
+}
+
+const recent = await client.listJobs(10);
+await client.cancelJob(job.id); // { id, state: 'cancelled', message }
 ```
 
 ### Chat Completions (OpenAI-compatible)

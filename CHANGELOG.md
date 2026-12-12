@@ -1,0 +1,50 @@
+# Changelog
+
+All notable changes to `@archipelag/sdk` and `@archipelag/react` are listed here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+The Jobs API and image generation now match the Coordinator's API. The old
+Job shape never matched it (`waitForJob` and `generateImage` never returned),
+so it is replaced rather than kept alongside.
+
+### Changed
+
+- `Job` is now `{ id, state, workload, input, output, error, createdAt, startedAt, completedAt }`:
+  - `status` is replaced by `state`, of the new type `JobState`
+    (`submitted`, `queued`, `assigned`, `started`, `streaming`, `retrying`,
+    `succeeded`, `failed`, `cancelled`, `expired`).
+  - `workloadId` and `workloadSlug` are replaced by `workload`, the Cargo's slug.
+  - `output` is a `JobOutput` object (`{ text?, result?, events? }`) or `null`, not a string.
+  - `error`, `startedAt` and `completedAt` are `null` when unset.
+- `JobStatus` is replaced by `JobState`. New type `TerminalJobState`.
+- `listJobs(limit)` reads the API's `{ jobs: [...] }` list. Its `offset` parameter
+  is gone: the API has no offset.
+- `cancelJob` returns the new `CancelJobResult` (`{ id, state, message }`), not a `Job`.
+- `waitForJob` throws `JobFailedError` when the Job failed, was cancelled or
+  expired (`errorCode` is the state), and `TimeoutError` (was a plain
+  `ArchipelagError`) when `timeout` passes.
+- `generateImage` runs the `diffusers-stable-diffusion` Cargo by default
+  (there is no `sdxl` Cargo), with 512×512, 20 steps and guidance scale 7.5.
+  It sends only these defaults and the options you set, reads the image from
+  `output.result`, and waits up to 10 s for an image that is stored just after
+  the Job succeeded. Without an image it throws `JobFailedError` with
+  `errorCode` `no_image`. `guidanceScale: 0` is now sent as 0.
+- `streamJob` reads the Coordinator's named SSE events. `StreamEventType` gains
+  `result`; `StreamEvent` gains `state`, `width`, `height`, `seed`, `result`
+  and `output`. A stream timeout arrives as an `error` event, and the
+  generator ends after `done` or `error`.
+- `useImage` (`@archipelag/react`): `onFinish` is called with the image only.
+
+### Removed
+
+- `ImageResult.usage`, `Job.usage`, `Job.durationMs` and `StreamEvent.usage`:
+  the API reports no usage for Jobs, so these were always empty.
+
+### Fixed
+
+- API responses are read as sent. The client expected a `{ data: ... }`
+  envelope, which the API does not use, so every Jobs call returned `undefined`.
+- Error messages come from the API's `{ error, message }` body; validation
+  errors read `details`.

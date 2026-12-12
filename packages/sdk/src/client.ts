@@ -9,6 +9,7 @@ import {
   JobFailedError,
   NotFoundError,
   RateLimitError,
+  TimeoutError,
   ValidationError,
 } from './errors';
 import type {
@@ -28,6 +29,7 @@ import type {
   BatchOptions,
   BatchProgress,
   BatchProgressCallback,
+  CancelJobResult,
   ChatOptions,
   ChatResult,
   ClientOptions,
@@ -35,6 +37,8 @@ import type {
   ImageOptions,
   ImageResult,
   Job,
+  JobOutput,
+  JobState,
   StreamCallbacks,
   StreamEvent,
   Usage,
@@ -47,8 +51,21 @@ const DEFAULT_TIMEOUT = 60000;
 const CHAT_TIMEOUT = 180000;
 const DEFAULT_MAX_STEPS = 6;
 
-/** Split a fetch body into SSE `data:` payloads, across chunk boundaries */
-async function* sseData(response: Response): AsyncGenerator<string> {
+const DEFAULT_IMAGE_WORKLOAD = 'diffusers-stable-diffusion';
+// The image can be stored a moment after the Job's state becomes "succeeded"
+const IMAGE_WAIT_MS = 10000;
+const IMAGE_POLL_MS = 500;
+
+const TERMINAL_STATES: readonly string[] = ['succeeded', 'failed', 'cancelled', 'expired'];
+
+interface SseMessage {
+  /** The `event:` name; `message` when there is none */
+  event: string;
+  data: string;
+}
+
+/** Split a fetch body into SSE messages, across chunk boundaries */
+async function* sseMessages(response: Response): AsyncGenerator<SseMessage> {
   const reader = response.body?.getReader();
   if (!reader) {
     throw new ArchipelagError('No response body');
@@ -62,19 +79,112 @@ async function* sseData(response: Response): AsyncGenerator<string> {
       buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
       let boundary = buffer.indexOf('\n\n');
       while (boundary !== -1) {
-        const event = buffer.slice(0, boundary);
+        const block = buffer.slice(0, boundary);
         buffer = buffer.slice(boundary + 2);
-        const data = event
-          .split('\n')
-          .filter((line) => line.startsWith('data:'))
-          .map((line) => line.slice(5).replace(/^ /, ''))
-          .join('\n');
-        if (data) yield data;
+        let event = 'message';
+        const data: string[] = [];
+        for (const line of block.split('\n')) {
+          if (line.startsWith('event:')) event = line.slice(6).trim();
+          else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+        }
+        if (data.length > 0) yield { event, data: data.join('\n') };
         boundary = buffer.indexOf('\n\n');
       }
     }
   } finally {
     reader.releaseLock();
+  }
+}
+
+/** Split a fetch body into SSE `data:` payloads */
+async function* sseData(response: Response): AsyncGenerator<string> {
+  for await (const message of sseMessages(response)) yield message.data;
+}
+
+/** A Job as the API sends it (snake_case, no envelope) */
+interface RawJob {
+  id: string;
+  state: Job['state'];
+  workload: string;
+  input?: Record<string, unknown> | null;
+  output?: JobOutput | null;
+  error?: string | null;
+  created_at: string;
+  started_at?: string | null;
+  completed_at?: string | null;
+}
+
+function toJob(raw: RawJob): Job {
+  return {
+    id: raw.id,
+    state: raw.state,
+    workload: raw.workload,
+    input: raw.input ?? {},
+    output: raw.output ?? null,
+    error: raw.error ?? null,
+    createdAt: raw.created_at,
+    startedAt: raw.started_at ?? null,
+    completedAt: raw.completed_at ?? null,
+  };
+}
+
+/** The image in a succeeded image Job's `output.result`, if it is there yet */
+function jobImage(job: Job): ImageResult | null {
+  const result = job.output?.result;
+  const image = result?.image;
+  if (typeof image !== 'string' || image === '') return null;
+  const num = (value: unknown) => (typeof value === 'number' ? value : undefined);
+  return {
+    imageData: image,
+    imageFormat: typeof result?.format === 'string' ? result.format : 'png',
+    width: num(result?.width) ?? 0,
+    height: num(result?.height) ?? 0,
+    seed: num(result?.seed),
+    jobId: job.id,
+  };
+}
+
+function parseJson(data: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(data);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Map one of the Coordinator's named SSE events onto a `StreamEvent` */
+function toStreamEvent(event: string, data: string): StreamEvent | null {
+  const d = parseJson(data);
+  const str = (value: unknown) => (typeof value === 'string' ? value : undefined);
+  const num = (value: unknown) => (typeof value === 'number' ? value : undefined);
+  switch (event) {
+    case 'state':
+      return { type: 'status', state: d.state as JobState };
+    case 'chunk':
+      return { type: 'token', content: str(d.content) ?? '' };
+    case 'progress':
+      return { type: 'progress', step: num(d.step), total: num(d.total) };
+    case 'image':
+      return {
+        type: 'image',
+        imageData: str(d.image),
+        imageFormat: str(d.format) ?? 'png',
+        width: num(d.width),
+        height: num(d.height),
+        seed: num(d.seed),
+      };
+    case 'result':
+      return { type: 'result', result: d };
+    case 'complete': {
+      const done: StreamEvent = { type: 'done', state: d.state as JobState };
+      if ('output' in d) done.output = (d.output as JobOutput | null) ?? null;
+      return done;
+    }
+    case 'timeout':
+      return { type: 'error', error: str(d.message) ?? 'Stream timeout' };
+    default:
+      return null;
   }
 }
 
@@ -196,20 +306,25 @@ export class Archipelag {
    */
   private async handleResponse<T>(response: Response): Promise<T> {
     if (response.ok) {
-      const data = await response.json();
-      return data.data as T;
+      // The API answers with the object itself, not a `{data: ...}` envelope
+      if (response.status === 204) return undefined as T;
+      return (await response.json()) as T;
     }
 
-    let message: string;
+    let message = response.statusText;
     let errorData: Record<string, unknown> | undefined;
 
     try {
       errorData = await response.json();
-      message =
-        (errorData?.error as Record<string, unknown>)?.message as string ||
-        response.statusText;
+      // `{error: "code", message}` (most of the API) or `{error: {message}}` (chat)
+      const error = errorData?.error;
+      const detail =
+        error && typeof error === 'object'
+          ? (error as Record<string, unknown>).message
+          : errorData?.message;
+      if (typeof detail === 'string' && detail) message = detail;
     } catch {
-      message = response.statusText;
+      // Not JSON: keep the status text
     }
 
     switch (response.status) {
@@ -223,7 +338,7 @@ export class Archipelag {
       case 422:
         throw new ValidationError(
           message,
-          errorData?.errors as Record<string, string[]>
+          (errorData?.details ?? errorData?.errors) as Record<string, string[]>
         );
       case 429:
         const retryAfter = response.headers.get('Retry-After');
@@ -252,38 +367,49 @@ export class Archipelag {
   // ===========================================================================
 
   /**
-   * Create a new job
+   * Submit a Job to a Cargo.
+   *
+   * @example
+   * ```typescript
+   * const job = await client.createJob('diffusers-stable-diffusion', { prompt: 'a lighthouse' });
+   * console.log(job.id, job.state); // "…", "submitted"
+   * ```
    */
   async createJob(workload: string, input: Record<string, unknown>): Promise<Job> {
-    return this.request<Job>('POST', '/api/v1/jobs', { workload, input });
+    return toJob(await this.request<RawJob>('POST', '/api/v1/jobs', { workload, input }));
   }
 
   /**
-   * Get job by ID
+   * Get a Job by ID
    */
   async getJob(jobId: string): Promise<Job> {
-    return this.request<Job>('GET', `/api/v1/jobs/${jobId}`);
+    return toJob(await this.request<RawJob>('GET', `/api/v1/jobs/${jobId}`));
   }
 
   /**
-   * List recent jobs
+   * List your most recent Jobs, newest first (`limit` 1 to 100, default 20).
+   * The list leaves `output.result` and `output.events` out; use `getJob` for them.
    */
-  async listJobs(limit = 20, offset = 0): Promise<Job[]> {
-    return this.request<Job[]>(
+  async listJobs(limit = 20): Promise<Job[]> {
+    const response = await this.request<{ jobs: RawJob[] }>(
       'GET',
-      `/api/v1/jobs?limit=${limit}&offset=${offset}`
+      `/api/v1/jobs?limit=${limit}`
     );
+    return (response.jobs || []).map(toJob);
   }
 
   /**
-   * Cancel a job
+   * Cancel a Job. Throws `ArchipelagError` with status 409 if the Job has
+   * already finished.
    */
-  async cancelJob(jobId: string): Promise<Job> {
-    return this.request<Job>('DELETE', `/api/v1/jobs/${jobId}`);
+  async cancelJob(jobId: string): Promise<CancelJobResult> {
+    return this.request<CancelJobResult>('DELETE', `/api/v1/jobs/${jobId}`);
   }
 
   /**
-   * Wait for a job to complete
+   * Poll a Job until it reaches a terminal state and return it once it
+   * succeeded. Throws `JobFailedError` when it failed, was cancelled or
+   * expired (`errorCode` is the state), and `TimeoutError` after `timeout` ms.
    */
   async waitForJob(
     jobId: string,
@@ -296,14 +422,17 @@ export class Archipelag {
       const job = await this.getJob(jobId);
 
       if (this.isJobComplete(job)) {
-        if (job.status === 'failed') {
-          throw new JobFailedError(job.error || 'Job failed', jobId);
+        if (job.state !== 'succeeded') {
+          const reason =
+            job.error ||
+            (job.state === 'failed' ? 'Job failed' : `Job ${job.state}`);
+          throw new JobFailedError(reason, jobId, job.state);
         }
         return job;
       }
 
       if (timeout && Date.now() - start > timeout) {
-        throw new ArchipelagError(`Job ${jobId} did not complete within ${timeout}ms`);
+        throw new TimeoutError(`Job ${jobId} did not complete within ${timeout}ms`);
       }
 
       await this.sleep(pollInterval);
@@ -311,7 +440,19 @@ export class Archipelag {
   }
 
   /**
-   * Stream job output using SSE
+   * Stream a Job's events (SSE). The generator ends after the `done` event,
+   * or after an `error` event when the stream timed out (the Job may still
+   * be running then; use `waitForJob`).
+   *
+   * @example
+   * ```typescript
+   * for await (const event of client.streamJob(job.id)) {
+   *   if (event.type === 'token') process.stdout.write(event.content!);
+   *   if (event.type === 'progress') console.log(`${event.step}/${event.total}`);
+   *   if (event.type === 'image') save(event.imageData!, event.imageFormat!);
+   *   if (event.type === 'done') console.log(event.state); // "succeeded" or "failed"
+   * }
+   * ```
    */
   async *streamJob(jobId: string): AsyncGenerator<StreamEvent> {
     const response = await fetch(
@@ -328,30 +469,12 @@ export class Archipelag {
       await this.handleResponse(response);
     }
 
-    for await (const data of sseData(response)) {
-      yield this.parseStreamEvent(data);
+    for await (const message of sseMessages(response)) {
+      const event = toStreamEvent(message.event, message.data);
+      if (!event) continue;
+      yield event;
+      if (event.type === 'done' || event.type === 'error') return;
     }
-  }
-
-  private parseStreamEvent(data: string): StreamEvent {
-    const parsed = JSON.parse(data);
-    return {
-      type: parsed.type || 'token',
-      content: parsed.content || parsed.chunk,
-      step: parsed.step,
-      total: parsed.total,
-      imageData: parsed.image_data,
-      imageFormat: parsed.format,
-      error: parsed.error,
-      usage: parsed.usage
-        ? {
-            promptTokens: parsed.usage.prompt_tokens,
-            completionTokens: parsed.usage.completion_tokens,
-            totalTokens: parsed.usage.total_tokens,
-            creditsUsed: parsed.usage.credits_used || 0,
-          }
-        : undefined,
-    };
   }
 
   // ===========================================================================
@@ -407,7 +530,7 @@ export class Archipelag {
   // ===========================================================================
 
   /**
-   * POST to the chat API, which answers in OpenAI shape (not `{data: ...}`)
+   * POST to the chat API, which answers in OpenAI shape
    */
   private async postChat(payload: Record<string, unknown>, signal?: AbortSignal): Promise<Response> {
     const controller = new AbortController();
@@ -587,7 +710,17 @@ export class Archipelag {
   }
 
   /**
-   * Generate an image from a text prompt
+   * Generate an image from a text prompt.
+   *
+   * Runs the `diffusers-stable-diffusion` Cargo (Stable Diffusion 1.5) unless
+   * `options.workload` names another. Defaults: 512×512, 20 steps, guidance
+   * scale 7.5. Islands clamp width and height to 256..1024, multiples of 8.
+   *
+   * @example
+   * ```typescript
+   * const image = await client.generateImage('a lighthouse at dusk', { seed: 42 });
+   * const src = `data:image/${image.imageFormat};base64,${image.imageData}`;
+   * ```
    */
   async generateImage(
     prompt: string,
@@ -595,27 +728,38 @@ export class Archipelag {
   ): Promise<ImageResult> {
     const input: Record<string, unknown> = {
       prompt,
-      width: options.width || 1024,
-      height: options.height || 1024,
-      steps: options.steps || 30,
-      guidance_scale: options.guidanceScale || 7.5,
+      width: options.width ?? 512,
+      height: options.height ?? 512,
+      steps: options.steps ?? 20,
+      guidance_scale: options.guidanceScale ?? 7.5,
     };
-    if (options.negativePrompt) input.negative_prompt = options.negativePrompt;
+    if (options.negativePrompt !== undefined) input.negative_prompt = options.negativePrompt;
     if (options.seed !== undefined) input.seed = options.seed;
 
-    const job = await this.createJob(options.workload || 'sdxl', input);
-    const completed = await this.waitForJob(job.id);
+    const job = await this.createJob(options.workload || DEFAULT_IMAGE_WORKLOAD, input);
+    let completed = await this.waitForJob(job.id);
 
-    const output = JSON.parse(completed.output || '{}');
+    // The image can be stored a moment after the state becomes "succeeded"
+    const deadline = Date.now() + IMAGE_WAIT_MS;
+    let image = jobImage(completed);
+    while (!image && Date.now() < deadline) {
+      await this.sleep(IMAGE_POLL_MS);
+      completed = await this.getJob(job.id);
+      image = jobImage(completed);
+    }
+    if (!image) {
+      throw new JobFailedError(
+        `Job ${job.id} succeeded but returned no image within ${IMAGE_WAIT_MS / 1000}s ` +
+          `(is '${completed.workload}' an image Cargo?)`,
+        job.id,
+        'no_image'
+      );
+    }
 
     return {
-      imageData: output.image_data || '',
-      imageFormat: output.format || 'png',
-      width: output.width || options.width || 1024,
-      height: output.height || options.height || 1024,
-      seed: output.seed,
-      jobId: completed.id,
-      usage: completed.usage || { creditsUsed: 0 },
+      ...image,
+      width: image.width || (input.width as number),
+      height: image.height || (input.height as number),
     };
   }
 
@@ -669,7 +813,7 @@ export class Archipelag {
     if (options.region !== undefined) body.region = options.region;
     if (options.bidPrice !== undefined) body.bid_price = String(options.bidPrice);
 
-    // Use raw request since batch response shape differs from standard {data: ...}
+    // Raw request: the batch answer is mapped to camelCase below
     const response = await fetch(`${this.baseUrl}/api/v1/jobs/batch`, {
       method: 'POST',
       headers: {
@@ -786,7 +930,7 @@ export class Archipelag {
   // ===========================================================================
 
   private isJobComplete(job: Job): boolean {
-    return ['completed', 'failed', 'cancelled', 'timeout'].includes(job.status);
+    return TERMINAL_STATES.includes(job.state);
   }
 
   private sleep(ms: number): Promise<void> {

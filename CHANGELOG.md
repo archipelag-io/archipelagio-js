@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-12
+
 The Jobs API and image generation now match the Coordinator's API. The old
 Job shape never matched it (`waitForJob` and `generateImage` never returned),
 so it is replaced rather than kept alongside.

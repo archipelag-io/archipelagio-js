@@ -23,7 +23,7 @@ export type JobState =
  */
 export type TerminalJobState = 'succeeded' | 'failed' | 'cancelled' | 'expired';
 
-export type RuntimeType = 'container' | 'wasm';
+export type RuntimeType = 'container' | 'wasm' | 'llmcpp' | 'diffusers' | (string & {});
 
 /**
  * Kind of event `streamJob` yields. The Coordinator's SSE events map as:
@@ -141,40 +141,48 @@ export interface ImageResult {
 }
 
 /**
- * Workload information
+ * A Cargo in the catalog (`/api/v1/workloads`). Prices are in credits.
  */
 export interface Workload {
-  id: number;
-  name: string;
   slug: string;
-  description?: string;
-  runtimeType: RuntimeType;
-  requiredVramMb?: number;
-  requiredRamMb?: number;
-  pricePerJob: number;
-  isEnabled: boolean;
+  name: string;
+  description: string | null;
+  /** For example `llmcpp`, `diffusers`, `container`, `wasm` */
+  runtimeType: string;
+  requirements: {
+    vramMb: number | null;
+    cpuCores: number | null;
+    ramMb: number | null;
+  };
+  pricing: {
+    perJob: number;
+    perToken: number;
+    perSecond: number;
+  };
 }
 
 /**
- * API key information
+ * API key information (the key itself is only returned on creation)
  */
 export interface ApiKey {
-  id: string;
-  name: string;
-  prefix: string;
-  createdAt: string;
-  lastUsedAt?: string;
-  expiresAt?: string;
+  id: number;
+  name: string | null;
+  keyPrefix: string;
+  scopes: string[];
+  createdAt: string | null;
+  lastUsedAt: string | null;
 }
 
 /**
- * Account information
+ * Your account (`/api/v1/account`)
  */
 export interface Account {
-  id: string;
+  id: number;
   email: string;
+  name: string | null;
+  /** Credits balance */
   credits: number;
-  createdAt: string;
+  role: string | null;
 }
 
 /**

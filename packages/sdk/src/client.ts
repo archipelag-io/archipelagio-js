@@ -354,7 +354,7 @@ export class Archipelag {
         headers: {
           'Authorization': `Bearer ${this.apiKey}`,
           'Content-Type': 'application/json',
-          'User-Agent': '@archipelag/sdk/0.3.0',
+          'User-Agent': '@archipelag/sdk/0.3.1',
         },
         body: body ? JSON.stringify(body) : undefined,
         signal: controller.signal,

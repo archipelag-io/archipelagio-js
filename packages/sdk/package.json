@@ -1,6 +1,6 @@
 {
   "name": "@archipelag/sdk",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Official JavaScript/TypeScript SDK for Archipelag.io",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
@@ -36,7 +36,7 @@
     "url": "https://github.com/archipelag-io/archipelagio-js.git",
     "directory": "packages/sdk"
   },
-  "homepage": "https://docs.archipelag.io/sdk/javascript",
+  "homepage": "https://docs.archipelag.io/sdks/javascript/",
   "dependencies": {
   },
   "devDependencies": {

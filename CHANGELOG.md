@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-13
+
+### Fixed
+- The packages' homepage pointed to `docs.archipelag.io/sdk/javascript`, which does not exist. It now points to https://docs.archipelag.io/sdks/javascript/.
+
 ## [0.3.0] - 2026-12-12
 
 The Jobs API and image generation now match the Coordinator's API. The old

@@ -73,6 +73,45 @@ const recent = await client.listJobs(10);
 await client.cancelJob(job.id); // { id, state: 'cancelled', message }
 ```
 
+### Tool Cargos
+
+Tool Cargos are small sandboxed tools for files and data: `resize`,
+`convert-image`, `audio-convert`, `pdf-extract`, `xlsx-parse`,
+`language-detect` and more. The [Tool Reference](https://docs.archipelag.io/tools/reference/)
+lists each tool's input and result fields. `client.tools.run` base64-encodes
+your files into the input, submits the Job, waits for it and decodes the
+files in the result:
+
+```typescript
+import { readFileSync, writeFileSync } from 'node:fs';
+
+const result = await client.tools.run('resize', {
+  input: { width: 320, format: 'webp' }, // the tool's other input fields
+  files: readFileSync('photo.jpg'),       // Uint8Array, Buffer, ArrayBuffer or Blob
+});
+console.log(result.get('width'), result.get('height')); // any result field
+writeFileSync('thumb.webp', result.file('image').data);
+
+// Name the field when a tool takes several files, or isn't in TOOL_FILE_FIELDS
+const diff = await client.tools.run('image-diff', {
+  files: { image_a: readFileSync('a.png'), image_b: readFileSync('b.png') },
+});
+
+// Files nested in the result are found too, by path
+const thumbs = await client.tools.run('video-thumbnail', {
+  input: { count: 3 },
+  files: readFileSync('clip.mp4'),
+});
+for (const [name, file] of Object.entries(thumbs.files)) {
+  writeFileSync(`${name}.${file.ext}`, file.data); // "thumbnails[0].image.jpg", ...
+}
+```
+
+A tool Job's input may be at most 6 MB as JSON, so the files of one Job can
+be about 4.5 MB together. A larger input throws `InputTooLargeError` before
+anything is sent. A Job the tool rejects throws `JobFailedError` with the
+tool's message. In the browser, pass a `File` from an `<input type="file">`.
+
 ### Chat Completions (OpenAI-compatible)
 
 ```typescript
@@ -120,6 +159,15 @@ console.log(result.messages);  // full conversation, including tool calls and re
 ```
 
 Tool errors are sent to the model as the tool's result, so it can recover.
+
+### Errors
+
+API errors are `ArchipelagError`s (or a subclass: `AuthenticationError`,
+`InsufficientCreditsError`, `NotFoundError`, `ValidationError`,
+`RateLimitError`). Each has `statusCode` (also `status`), `message`, `code`
+(the API's short error code such as `not_found`, when it sent one), `details`
+(further fields, such as the fields that failed validation) and
+`responseBody`. A Job that fails throws `JobFailedError` (`jobId`, `errorCode`).
 
 ### React Usage
 

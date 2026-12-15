@@ -5,6 +5,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
+`@archipelag/react` has no changes; its version moves with `@archipelag/sdk`.
+
+### Added
+- `client.tools.run(slug, { input, files, wait, timeout, pollInterval })` runs a tool Cargo (`resize`, `convert-image`, `pdf-extract`, ...). It base64-encodes the files into the input, submits the Job, waits for it (default timeout 300 000 ms) and returns a `ToolResult`.
+  - `files` is an object of input field to a file (`Uint8Array`, Node.js `Buffer`, `ArrayBuffer` or `Blob`/`File`) or a list of files. For the tools in `TOOL_FILE_FIELDS` (resize, ocr, audio-convert, video-thumbnail, pdf-extract, pdf-merge, xlsx-parse, ...) it can be the file, or list of files, alone.
+  - `ToolResult`: `raw` is the result object; `get(field)` reads a field. `files` maps every base64 file in it whose type is known from its first bytes (images, audio, video, PDF, ZIP) to a `ToolFile` (`name`, `data`, `mime`, `ext`), keyed by path such as `image` or `thumbnails[0].image`. `file(name)` decodes any base64 field.
+  - `wait: false` returns the submitted Job; `client.tools.wait(job)` waits for it later.
+  - `buildToolInput(slug, input, files)` builds a tool Job's input without sending it.
+- `InputTooLargeError` (a `ValidationError`): a tool Job's input is over 6 MB as JSON (`TOOL_INPUT_LIMIT`), so files of about 4.5 MB together. It is thrown before the Job is sent.
+- Every `ArchipelagError` has `code`, `details` and `status` (the same as `statusCode`). The SDK reads all three error bodies of the API: `{ error: "<code>", message, details }`, `{ error: "<text>" }`, and the OpenAI-compatible `{ error: { message, type, code } }`. New `parseErrorBody(body, fallback)`.
+- `SDK_VERSION`.
+
+### Fixed
+- A 400 response raised `ValidationError` with `statusCode` 422; it now has the response's status. `responseBody` is now set on every API error, not only on the generic one.
+
+### Changed
+- HTTP 413 throws `ValidationError` (it was `ArchipelagError`; `ValidationError` is a subclass of it).
+
 ## [0.3.1] - 2026-12-13
 
 ### Fixed

@@ -11,7 +11,9 @@ import {
   RateLimitError,
   TimeoutError,
   ValidationError,
+  parseErrorBody,
 } from './errors';
+import { Tools } from './tool-cargos';
 import type {
   Account,
   AgentOptions,
@@ -44,6 +46,9 @@ import type {
   Usage,
   Workload,
 } from './types';
+
+/** This package's version */
+export const SDK_VERSION = '0.4.0';
 
 const DEFAULT_BASE_URL = 'https://app.archipelag.io';
 const DEFAULT_TIMEOUT = 60000;
@@ -331,10 +336,17 @@ export class Archipelag {
   private baseUrl: string;
   private timeout: number;
 
+  /**
+   * Run tool Cargos (`resize`, `convert-image`, `pdf-extract`, ...): files
+   * in, files out. See `Tools.run`.
+   */
+  readonly tools: Tools;
+
   constructor(options: ClientOptions) {
     this.apiKey = options.apiKey;
     this.baseUrl = (options.baseUrl || DEFAULT_BASE_URL).replace(/\/$/, '');
     this.timeout = options.timeout || DEFAULT_TIMEOUT;
+    this.tools = new Tools(this);
   }
 
   /**
@@ -354,7 +366,7 @@ export class Archipelag {
         headers: {
           'Authorization': `Bearer ${this.apiKey}`,
           'Content-Type': 'application/json',
-          'User-Agent': '@archipelag/sdk/0.3.1',
+          'User-Agent': `@archipelag/sdk/${SDK_VERSION}`,
         },
         body: body ? JSON.stringify(body) : undefined,
         signal: controller.signal,
@@ -381,44 +393,54 @@ export class Archipelag {
       return (await response.json()) as T;
     }
 
-    let message = response.statusText;
-    let errorData: Record<string, unknown> | undefined;
-
+    let body: unknown;
     try {
-      errorData = await response.json();
-      // `{error: "code", message}` (most of the API) or `{error: {message}}` (chat)
-      const error = errorData?.error;
-      const detail =
-        error && typeof error === 'object'
-          ? (error as Record<string, unknown>).message
-          : errorData?.message;
-      if (typeof detail === 'string' && detail) message = detail;
+      body = await response.json();
     } catch {
-      // Not JSON: keep the status text
+      // Not JSON: the status text is the message
     }
+    const { message, code, details } = parseErrorBody(
+      body,
+      response.statusText || `HTTP ${response.status}`
+    );
+    const status = response.status;
 
-    switch (response.status) {
+    let error: ArchipelagError;
+    switch (status) {
       case 401:
-        throw new AuthenticationError(message);
+        error = new AuthenticationError(message, status);
+        break;
       case 402:
-        throw new InsufficientCreditsError(message);
+        error = new InsufficientCreditsError(message, undefined, undefined, status);
+        break;
       case 404:
-        throw new NotFoundError(message);
+        error = new NotFoundError(message, status);
+        break;
       case 400:
+      case 413:
       case 422:
-        throw new ValidationError(
+        error = new ValidationError(
           message,
-          (errorData?.details ?? errorData?.errors) as Record<string, string[]>
+          Object.keys(details).length > 0 ? (details as Record<string, string[]>) : undefined,
+          status
         );
-      case 429:
+        break;
+      case 429: {
         const retryAfter = response.headers.get('Retry-After');
-        throw new RateLimitError(
+        error = new RateLimitError(
           message,
-          retryAfter ? parseInt(retryAfter, 10) : undefined
+          retryAfter && /^\d+$/.test(retryAfter) ? parseInt(retryAfter, 10) : undefined,
+          status
         );
+        break;
+      }
       default:
-        throw new ArchipelagError(message, response.status, errorData);
+        error = new ArchipelagError(message, status);
     }
+    error.responseBody = body;
+    error.code = code;
+    error.details = details;
+    throw error;
   }
 
   // ===========================================================================

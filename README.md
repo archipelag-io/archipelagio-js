@@ -129,6 +129,25 @@ for await (const chunk of client.chatCompletionStream(messages)) {
 }
 ```
 
+An answer that reaches `max_tokens` ends with `finish_reason: 'length'`. Send it back with
+`continue_final_message: true` to get the rest: the model goes on from its last character,
+and the response holds only the new text.
+
+```typescript
+const messages: ChatMessage[] = [{ role: 'user', content: 'Tell me the history of lighthouses.' }];
+const model = 'gguf-qwen3.5-4b';
+let [choice] = (await client.chatCompletion(messages, { model })).choices;
+let answer = choice.message.content ?? '';
+
+while (choice.finish_reason === 'length') {
+  const soFar: ChatMessage[] = [...messages, { role: 'assistant', content: answer }];
+  [choice] = (await client.chatCompletion(soFar, { model, continue_final_message: true })).choices;
+  answer += choice.message.content ?? '';
+}
+```
+
+This works with GGUF models, without `tools` or `response_format`.
+
 ### Tool Calling and Agents
 
 Describe a tool with a JSON schema and a `run` function. `runAgent` sends the

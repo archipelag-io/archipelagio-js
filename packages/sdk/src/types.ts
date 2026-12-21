@@ -368,6 +368,12 @@ export interface ChatCompletionParams {
   response_format?: Record<string, unknown>;
   /** false skips the thinking phase of reasoning models */
   enable_thinking?: boolean;
+  /**
+   * Go on with the last message, an assistant message cut off by `max_tokens`,
+   * from its last character. The response holds only the new text. GGUF models
+   * only, without `tools` or `response_format`.
+   */
+  continue_final_message?: boolean;
   [key: string]: unknown;
 }
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Archipelag, JobFailedError, ValidationError, type Tool } from '../src';
+import { Archipelag, JobFailedError, ValidationError, type ChatMessage, type Tool } from '../src';
 
 const URL = 'https://app.archipelag.io/api/v1/chat/completions';
 
@@ -74,6 +74,21 @@ describe('chatCompletion', () => {
       temperature: 0,
       tools: [{ type: 'function', function: { name: 'get_weather', description: weather.description, parameters: weather.parameters } }],
     });
+  });
+
+  it('continues a cut-off answer', async () => {
+    const calls = mockFetch(json(completion({ role: 'assistant', content: ' sea.' })));
+    const client = new Archipelag({ apiKey: 'ak_test' });
+    const messages: ChatMessage[] = [
+      { role: 'user', content: 'Why tides?' },
+      { role: 'assistant', content: 'The moon pulls on the' },
+    ];
+
+    const result = await client.chatCompletion(messages, { continue_final_message: true });
+
+    // The space before the next word is part of the answer
+    expect(result.choices[0].message.content).toBe(' sea.');
+    expect(calls[0].body).toEqual({ model: 'auto', messages, continue_final_message: true });
   });
 
   it('turns 400s into ValidationError', async () => {

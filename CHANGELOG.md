@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- `continue_final_message` in `ChatCompletionParams`: it carries an answer that ended with `finish_reason: 'length'` on from its last character. 0.4.0 passes it through too, without the type's description.
+
 ## [0.4.0] - 2026-12-15
 
 `@archipelag/react` has no changes; its version moves with `@archipelag/sdk`.

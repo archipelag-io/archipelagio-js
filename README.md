@@ -1,10 +1,15 @@
+<a href="https://docs.archipelag.io/sdks/javascript/">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.png">
+    <img src=".github/assets/banner-light.png" alt="Archipelag.io banner: Archipelag.io in TypeScript and React.">
+  </picture>
+</a>
+
 <p align="center">
   <a href="https://www.npmjs.com/package/@archipelag/sdk"><img src="https://img.shields.io/npm/v/@archipelag/sdk?color=blue" alt="npm"></a>
   <a href="https://github.com/archipelag-io/archipelagio-js/blob/main/LICENSE"><img src="https://img.shields.io/github/license/archipelag-io/archipelagio-js" alt="License"></a>
   <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.0+-blue" alt="TypeScript"></a>
 </p>
-
-# Archipelag.io JavaScript SDK
 
 Official JavaScript/TypeScript SDK for [Archipelag.io](https://archipelag.io) distributed compute platform.
 
